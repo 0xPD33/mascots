@@ -697,29 +697,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
-name = "hydra-observer"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "clap",
- "directories",
- "glam",
- "pollster",
- "rand",
- "serde",
- "serde_json",
- "smithay-client-toolkit 0.19.2",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
- "wgpu",
- "winit",
- "x11rb",
-]
-
-[[package]]
 name = "indexmap"
 version = "2.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -883,6 +860,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62bb907fe88d54d8d9ce32a3cceab4218ed2f6b7d35617cafe9adf84e43919cb"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "mascots"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "clap",
+ "directories",
+ "glam",
+ "pollster",
+ "rand",
+ "serde",
+ "serde_json",
+ "smithay-client-toolkit 0.19.2",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "wgpu",
+ "winit",
+ "x11rb",
 ]
 
 [[package]]
