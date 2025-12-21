@@ -52,7 +52,7 @@ async fn run_shortcut_listener(tx: mpsc::Sender<ShortcutEvent>) -> Result<()> {
         .context("Failed to create global shortcuts session")?;
 
     // Register our toggle shortcut (Alt+Shift+H)
-    let shortcut = NewShortcut::new("toggle_drag", "Hydra: Toggle Mascot Drag")
+    let shortcut = NewShortcut::new("toggle_drag", "Mascots: Toggle Drag")
         .preferred_trigger(Some("ALT+SHIFT+H"));
 
     let parent_window = WindowIdentifier::default();

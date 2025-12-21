@@ -1,7 +1,7 @@
 //! KWin window picker - finds window at cursor position
 //!
 //! Uses KWin scripting to find which window is under the cursor,
-//! excluding the hydra-observer overlay.
+//! excluding the mascots overlay.
 
 use std::process::Command;
 use std::time::Duration;
@@ -57,7 +57,7 @@ for (var i = clients.length - 1; i >= 0; i--) {
     var c = clients[i];
 
     // Skip our overlay
-    if (c.resourceName === "hydra-observer") continue;
+    if (c.resourceName === "mascots") continue;
 
     // Skip minimized windows
     if (c.minimized) continue;
@@ -77,9 +77,9 @@ for (var i = clients.length - 1; i >= 0; i--) {
 }
 
 if (found) {
-    print("HYDRA_WIN_" + ts + ":" + found.resourceName + ":" + found.caption + ":" + Math.round(found.x) + ":" + Math.round(found.y) + ":" + found.width + ":" + found.height);
+    print("MASCOT_WIN_" + ts + ":" + found.resourceName + ":" + found.caption + ":" + Math.round(found.x) + ":" + Math.round(found.y) + ":" + found.width + ":" + found.height);
 } else {
-    print("HYDRA_WIN_" + ts + ":NONE");
+    print("MASCOT_WIN_" + ts + ":NONE");
 }
 "#;
 
@@ -88,7 +88,7 @@ pub fn pick_window() -> Option<WindowInfo> {
     tracing::info!("Finding window at cursor position...");
 
     // Write script to temp file
-    let script_path = "/tmp/hydra-window-picker.js";
+    let script_path = "/tmp/mascots-window-picker.js";
     if std::fs::write(script_path, KWIN_SCRIPT).is_err() {
         tracing::error!("Failed to write KWin script");
         return None;
@@ -149,17 +149,17 @@ pub fn pick_window() -> Option<WindowInfo> {
         ])
         .output();
 
-    // Parse output - find the most recent HYDRA_WIN_ line
+    // Parse output - find the most recent MASCOT_WIN_ line
     let journal_str = String::from_utf8_lossy(&journal_output.stdout);
     let result_line = journal_str
         .lines()
         .rev()
-        .find(|line| line.contains("HYDRA_WIN_"))?;
+        .find(|line| line.contains("MASCOT_WIN_"))?;
 
     tracing::debug!("KWin script output: {}", result_line);
 
-    // Parse: HYDRA_WIN_<ts>:<resourceName>:<caption>:<x>:<y>:<width>:<height>
-    // Or:    HYDRA_WIN_<ts>:NONE
+    // Parse: MASCOT_WIN_<ts>:<resourceName>:<caption>:<x>:<y>:<width>:<height>
+    // Or:    MASCOT_WIN_<ts>:NONE
     let parts: Vec<&str> = result_line.split(':').collect();
 
     if parts.len() < 2 {
@@ -179,7 +179,7 @@ pub fn pick_window() -> Option<WindowInfo> {
         return None;
     }
 
-    // parts[0] = HYDRA_WIN_<timestamp>
+    // parts[0] = MASCOT_WIN_<timestamp>
     // parts[1] = resourceName
     // parts[2..n-4] = caption (may contain colons)
     // parts[n-4] = x

@@ -124,7 +124,7 @@ impl WaylandApp {
 
         let (device, queue) = pollster::block_on(adapter.request_device(
             &wgpu::DeviceDescriptor {
-                label: Some("hydra-observer"),
+                label: Some("mascots"),
                 required_features: wgpu::Features::empty(),
                 required_limits: wgpu::Limits::default(),
                 memory_hints: wgpu::MemoryHints::Performance,
@@ -334,7 +334,7 @@ impl ApplicationHandler for WaylandApp {
         let mut window_attrs = WindowAttributes::default()
             .with_decorations(false)
             .with_transparent(true)
-            .with_title("hydra-observer")
+            .with_title("mascots")
             .with_surface_size(monitor_size);
 
         // Configure layer-shell on Wayland

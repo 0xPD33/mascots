@@ -120,7 +120,6 @@ Mascots is designed to be extended with custom AI providers and behaviors. See t
 
 ### Example Integrations
 
-- **Hydra Observer** - Integration with HydraMail for agent coordination
 - Coming soon: OpenAI provider, custom graphics, behavior scripts
 
 ## Building

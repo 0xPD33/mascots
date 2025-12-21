@@ -66,7 +66,7 @@ impl IpcServer {
             .map(PathBuf::from)
             .unwrap_or_else(|_| std::env::temp_dir());
 
-        Ok(runtime_dir.join("hydra-observer.sock"))
+        Ok(runtime_dir.join("mascots.sock"))
     }
 
     /// Run the IPC server (call from async context)
