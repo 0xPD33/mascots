@@ -73,6 +73,7 @@ struct WaylandApp {
     modifiers: Modifiers,
     window_picker_rx: Option<mpsc::Receiver<WindowInfo>>,
     tmux_monitor: TmuxMonitor,
+    last_tmux_refresh: Instant,
 }
 
 impl WaylandApp {
@@ -89,6 +90,7 @@ impl WaylandApp {
             modifiers: Modifiers::default(),
             window_picker_rx: None,
             tmux_monitor: TmuxMonitor::new(),
+            last_tmux_refresh: Instant::now(),
         }
     }
 
@@ -430,8 +432,20 @@ impl ApplicationHandler for WaylandApp {
 
                         // Start tmux monitoring if it's a terminal
                         if info.is_terminal() {
-                            tracing::info!("Attached to terminal, starting tmux monitor");
-                            self.tmux_monitor.detect_session();
+                            tracing::info!(
+                                "Attached to terminal, caption: '{}', starting tmux monitor",
+                                info.caption
+                            );
+                            if self.tmux_monitor.detect_session_for_window(Some(&info.caption)) {
+                                // Immediately capture initial context
+                                self.tmux_monitor.refresh_context();
+                                self.last_tmux_refresh = Instant::now();
+
+                                // Set initial mood on mascot
+                                let mood = self.tmux_monitor.mood();
+                                claude_state.set_mood(mood);
+                                tracing::info!("Initial mood: {:?}", mood);
+                            }
                         }
                     }
                     self.window_picker_rx = None;
@@ -463,6 +477,21 @@ impl ApplicationHandler for WaylandApp {
             claude_state.update_outline_transition(self.is_hovering, dt);
             let should_be_translucent = self.modifiers.state().shift_key() && claude_state.is_dragging();
             claude_state.update_translucent_transition(should_be_translucent, dt);
+        }
+
+        // Periodically refresh tmux context (every 2 seconds when session is active)
+        if self.tmux_monitor.session.is_some() {
+            let since_refresh = now.duration_since(self.last_tmux_refresh);
+            if since_refresh.as_secs_f32() >= 2.0 {
+                self.tmux_monitor.refresh_context();
+                self.last_tmux_refresh = now;
+
+                // Update mascot mood based on tmux analysis
+                if let Some(ref mut claude_state) = self.claude_state {
+                    let mood = self.tmux_monitor.mood();
+                    claude_state.set_mood(mood);
+                }
+            }
         }
 
         // Update input region to match mascot position

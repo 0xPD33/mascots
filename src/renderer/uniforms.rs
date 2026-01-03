@@ -1,6 +1,7 @@
 //! Shader uniform definitions
 
 use crate::core::ClaudeState;
+use crate::input::Mood;
 
 /// Shader uniforms passed to the GPU
 /// Layout must match WGSL struct alignment (vec2 requires 8-byte alignment)
@@ -58,14 +59,27 @@ pub struct Uniforms {
     /// Eye size multiplier (1.0=normal, 1.3=surprised)
     pub eye_scale_override: f32,    // offset 80, size 4
 
-    /// Padding for squash_stretch alignment (vec2 needs 8-byte alignment)
-    pub _pad2: f32,                 // offset 84, size 4
+    /// Current mood (0=Neutral, 1=Happy, 2=Curious, 3=Concerned, 4=Excited)
+    pub mood: f32,                  // offset 84, size 4
 
     /// XY scale for state-based squash/stretch
     pub squash_stretch: [f32; 2],   // offset 88, size 8
 
     /// Final padding to maintain 16-byte alignment
     pub _pad3: [f32; 4],            // offset 96, size 16 -> total 112
+}
+
+impl Mood {
+    /// Convert mood to shader float value
+    pub fn to_shader_value(&self) -> f32 {
+        match self {
+            Mood::Neutral => 0.0,
+            Mood::Happy => 1.0,
+            Mood::Curious => 2.0,
+            Mood::Concerned => 3.0,
+            Mood::Excited => 4.0,
+        }
+    }
 }
 
 impl Uniforms {
@@ -97,7 +111,7 @@ impl Uniforms {
             settling_phase,
             rotation,
             eye_scale_override: eye_scale,
-            _pad2: 0.0,
+            mood: state.mood.to_shader_value(),
             squash_stretch: [squash_stretch.x, squash_stretch.y],
             _pad3: [0.0, 0.0, 0.0, 0.0],
         }

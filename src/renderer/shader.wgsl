@@ -19,10 +19,17 @@ struct Uniforms {
     settling_phase: f32,         // offset 72 (0.0-1.0 during settling, -1.0 otherwise)
     rotation: f32,               // offset 76 (mascot rotation in radians)
     eye_scale_override: f32,     // offset 80 (eye size multiplier)
-    _pad2: f32,                  // offset 84 (vec2 alignment)
+    mood: f32,                   // offset 84 (0=Neutral, 1=Happy, 2=Curious, 3=Concerned, 4=Excited)
     squash_stretch: vec2<f32>,   // offset 88 (XY scale for deformation)
     _pad3: vec4<f32>,            // offset 96 (16 bytes) -> total 112
 }
+
+// Mood constants
+const MOOD_NEUTRAL: f32 = 0.0;
+const MOOD_HAPPY: f32 = 1.0;
+const MOOD_CURIOUS: f32 = 2.0;
+const MOOD_CONCERNED: f32 = 3.0;
+const MOOD_EXCITED: f32 = 4.0;
 
 @group(0) @binding(0)
 var<uniform> u: Uniforms;
@@ -88,6 +95,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let t = u.time;
     let hover_excitement = u.hover_amount;
 
+    // Determine mood influence (needed early for animations)
+    let is_concerned = step(2.5, u.mood) * step(u.mood, 3.5);  // mood == 3
+    let is_happy = step(0.5, u.mood) * step(u.mood, 1.5);      // mood == 1
+    let is_curious = step(1.5, u.mood) * step(u.mood, 2.5);    // mood == 2
+    let is_excited = step(3.5, u.mood);                         // mood >= 4
+
     // Center follows cursor
     let center = (u.cursor_pos - 0.5 * u.resolution) / min_res;
     var p = (uv - center) * (2.0 / u.scale);  // Apply user-configurable scale
@@ -113,11 +126,29 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     p.y /= squash;
     p = rot(vel_angle) * p;
 
-    // Breathing - more pronounced when hovering
-    let breathe_speed = 1.5 + hover_excitement * 1.5;
-    let breathe_amt = 0.02 + hover_excitement * 0.015;
+    // Breathing - more pronounced when hovering or excited
+    let breathe_speed = 1.5 + hover_excitement * 1.5 + is_excited * 2.0;
+    let breathe_amt = 0.02 + hover_excitement * 0.015 + is_excited * 0.02;
     let breathe = 1.0 + sin(t * breathe_speed) * breathe_amt;
     p /= breathe;
+
+    // Mood-based movement (gentle but visible)
+    // Concerned: slight nervous tremor
+    if (is_concerned > 0.0) {
+        let shake_x = sin(t * 10.0) * 0.002 * is_concerned;
+        let shake_y = cos(t * 8.0) * 0.0015 * is_concerned;
+        p += vec2<f32>(shake_x, shake_y);
+    }
+    // Excited: gentle bounce
+    if (is_excited > 0.0) {
+        let bounce = abs(sin(t * 4.0)) * 0.004 * is_excited;
+        p.y += bounce;
+    }
+    // Happy: subtle sway
+    if (is_happy > 0.0) {
+        let sway = sin(t * 2.0) * 0.003 * is_happy;
+        p.x += sway;
+    }
 
     // Eye look direction (toward actual mouse cursor)
     let mouse_center = (u.mouse_pos - 0.5 * u.resolution) / min_res;
@@ -173,25 +204,47 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let claude_orange = vec3<f32>(0.851, 0.467, 0.341);
     let claude_orange_light = vec3<f32>(0.95, 0.6, 0.5);
 
+    // Mood-based color tints (more visible)
+    let concerned_tint = vec3<f32>(0.95, 0.4, 0.5);   // Pinkish worried
+    let happy_tint = vec3<f32>(1.0, 0.65, 0.3);       // Warm golden
+    let curious_tint = vec3<f32>(0.75, 0.5, 0.7);     // Purple curious
+    let excited_tint = vec3<f32>(1.0, 0.5, 0.3);      // Bright warm
+
+    // Blend base color based on mood (stronger)
+    var base_color = claude_orange;
+    base_color = mix(base_color, concerned_tint, is_concerned * 0.35);
+    base_color = mix(base_color, happy_tint, is_happy * 0.3);
+    base_color = mix(base_color, curious_tint, is_curious * 0.25);
+    base_color = mix(base_color, excited_tint, is_excited * 0.35);
+
     var col = vec3<f32>(0.0);
     var alpha: f32 = 0.0;
 
-    // Outer glow (subtle)
-    var glow = exp(-d * 10.0) * 0.3;
+    // Outer glow (subtle, enhanced by mood)
+    let mood_glow_boost = is_happy * 0.1 + is_excited * 0.15 + is_concerned * 0.05;
+    var glow = exp(-d * 10.0) * (0.3 + mood_glow_boost);
     glow += exp(-d * 25.0) * 0.2;
-    col += claude_orange * glow;
+    col += base_color * glow;
     alpha += glow * 0.5;
 
-    // Excited extra glow
-    if (hover_excitement > 0.0) {
-        let excited_glow = exp(-d * 6.0) * 0.15 * hover_excitement;
+    // Excited/happy extra glow
+    let excitement_factor = hover_excitement + is_excited * 0.4 + is_happy * 0.2;
+    if (excitement_factor > 0.0) {
+        let excited_glow = exp(-d * 6.0) * 0.12 * excitement_factor;
         col += claude_orange_light * excited_glow;
-        alpha += excited_glow * 0.3;
+        alpha += excited_glow * 0.25;
+    }
+
+    // Concerned subtle pulse (gentle worry indicator)
+    if (is_concerned > 0.0) {
+        let worry_pulse = sin(t * 1.5) * 0.5 + 0.5;
+        let worry_glow = exp(-d * 12.0) * 0.06 * worry_pulse * is_concerned;
+        col += concerned_tint * worry_glow;
     }
 
     // Main shape
     let shape = 1.0 - smoothstep(-0.002, 0.003, d);
-    col = mix(col, claude_orange, shape);
+    col = mix(col, base_color, shape);
     alpha = mix(alpha, 1.0, shape);
 
     // Inner gradient for depth
@@ -204,32 +257,61 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let eye_radius = 0.020;
     let pupil_radius = 0.011;
 
-    let left_eye_pos = vec2<f32>(-eye_spacing, eye_y);
-    let right_eye_pos = vec2<f32>(eye_spacing, eye_y);
+    // Eye positions with mood-based offset
+    let concerned_droop = is_concerned * 0.004;
+    let excited_bounce = is_excited * sin(t * 5.0) * 0.002;
+    let curious_lift = is_curious * 0.002;
+    let left_eye_pos = vec2<f32>(-eye_spacing + is_concerned * 0.002, eye_y - concerned_droop + excited_bounce + curious_lift);
+    let right_eye_pos = vec2<f32>(eye_spacing - is_concerned * 0.002, eye_y - concerned_droop + excited_bounce + curious_lift);
 
     // Pupils follow cursor
     let max_pupil_move = 0.007;
     let pupil_offset = look_dir * max_pupil_move;
 
-    // Eye scale combines excitement and state override (surprise/normal)
+    // Mood-based eye adjustments
+    var mood_eye_scale = 1.0;
+    mood_eye_scale += is_curious * 0.2;    // 20% bigger when curious
+    mood_eye_scale += is_excited * 0.25;   // 25% bigger when excited
+    mood_eye_scale -= is_concerned * 0.15; // 15% smaller when concerned
+
+    // Eye scale combines excitement, mood, and state override
     let excitement_scale = 1.0 + hover_excitement * 0.15;
-    let combined_scale = excitement_scale * u.eye_scale_override;
+    let combined_scale = excitement_scale * u.eye_scale_override * mood_eye_scale;
     let this_eye_radius = eye_radius * combined_scale;
     let this_pupil_radius = pupil_radius * combined_scale;
 
     // Blink (use uniform or compute)
     var blink = u.blink_amount;
 
-    // Happy squint when hovering
-    if (hover_excitement > 0.0) {
-        blink *= mix(1.0, 0.7, hover_excitement * (0.5 + 0.5 * sin(t * 3.0)));
+    // Happy squint - eyes narrow slightly
+    let happy_squint = is_happy * 0.3;
+    blink *= (1.0 - happy_squint);
+
+    // Curious eyes stay a bit wider
+    if (is_curious > 0.0) {
+        blink *= 1.0 + is_curious * 0.15;
     }
 
-    // Eye whites
+    // Concerned: slight asymmetry (worried look)
+    var left_blink = blink;
+    var right_blink = blink;
+    if (is_concerned > 0.0) {
+        left_blink *= 1.0 - is_concerned * 0.2;
+        right_blink *= 1.0 - is_concerned * 0.1;
+    }
+
+    // Happy squint when hovering (existing behavior)
+    if (hover_excitement > 0.0) {
+        let hover_squint = hover_excitement * (0.5 + 0.5 * sin(t * 3.0)) * 0.3;
+        left_blink *= (1.0 - hover_squint);
+        right_blink *= (1.0 - hover_squint);
+    }
+
+    // Eye whites (using per-eye blink for mood asymmetry)
     var left_eye_p = p - left_eye_pos;
     var right_eye_p = p - right_eye_pos;
-    left_eye_p.y /= max(blink, 0.08);
-    right_eye_p.y /= max(blink, 0.08);
+    left_eye_p.y /= max(left_blink, 0.08);
+    right_eye_p.y /= max(right_blink, 0.08);
 
     let left_eye_d = sd_circle(left_eye_p, this_eye_radius);
     let right_eye_d = sd_circle(right_eye_p, this_eye_radius);
@@ -240,11 +322,11 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     col = mix(col, vec3<f32>(1.0), eye_white_l);
     col = mix(col, vec3<f32>(1.0), eye_white_r);
 
-    // Pupils
+    // Pupils (using per-eye blink for mood asymmetry)
     var left_pupil_p = p - left_eye_pos - pupil_offset;
     var right_pupil_p = p - right_eye_pos - pupil_offset;
-    left_pupil_p.y /= max(blink, 0.08);
-    right_pupil_p.y /= max(blink, 0.08);
+    left_pupil_p.y /= max(left_blink, 0.08);
+    right_pupil_p.y /= max(right_blink, 0.08);
 
     let left_pupil_d = sd_circle(left_pupil_p, this_pupil_radius);
     let right_pupil_d = sd_circle(right_pupil_p, this_pupil_radius);
@@ -275,14 +357,17 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     col = mix(col, vec3<f32>(1.0), highlight_l2 * 0.7);
     col = mix(col, vec3<f32>(1.0), highlight_r2 * 0.7);
 
-    // Blush when hovering - subtle pink cheeks
-    if (hover_excitement > 0.0) {
+    // Blush - mood and hover based (subtle)
+    let blush_intensity = hover_excitement * 0.25 + is_happy * 0.25 + is_excited * 0.35 + is_concerned * 0.1;
+    if (blush_intensity > 0.0) {
         let left_cheek = vec2<f32>(-0.045, -0.012);
         let right_cheek = vec2<f32>(0.045, -0.012);
         let blush_l = exp(-length(p - left_cheek) * 40.0);
         let blush_r = exp(-length(p - right_cheek) * 40.0);
-        let blush_color = vec3<f32>(1.0, 0.4, 0.5);
-        col = mix(col, blush_color, (blush_l + blush_r) * 0.35 * hover_excitement * shape);
+        // Concerned blush is more muted
+        var blush_color = vec3<f32>(1.0, 0.5, 0.55);
+        blush_color = mix(blush_color, vec3<f32>(0.9, 0.5, 0.55), is_concerned);
+        col = mix(col, blush_color, (blush_l + blush_r) * blush_intensity * shape);
     }
 
     // Poke reaction - bounce effect

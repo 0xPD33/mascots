@@ -3,6 +3,7 @@
 use super::animation::{BlinkController, Easing};
 use super::geometry::Vec2;
 use crate::config::Config;
+use crate::input::Mood;
 
 /// Eye expression state
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -147,6 +148,12 @@ pub struct ClaudeState {
     /// Current eye expression state
     pub eye_state: EyeState,
 
+    /// Current mood from tmux session analysis
+    pub mood: Mood,
+
+    /// Animated mood value (for smooth transitions)
+    pub mood_transition: f32,
+
     // Configuration values
     smoothing_factor: f32,
     hover_transition_speed: f32,
@@ -176,9 +183,16 @@ impl ClaudeState {
             target_rotation: 0.0,
             settling_blink_triggered: false,
             eye_state: EyeState::Normal,
+            mood: Mood::Neutral,
+            mood_transition: 0.0,
             smoothing_factor: config.behavior.smoothing,
             hover_transition_speed: config.behavior.hover_transition_speed,
         }
+    }
+
+    /// Set the current mood (from tmux analysis)
+    pub fn set_mood(&mut self, mood: Mood) {
+        self.mood = mood;
     }
 
     const PICKUP_DURATION: f32 = 0.15;
