@@ -452,7 +452,7 @@ impl ClaudeState {
         }
     }
 
-    /// Stop dragging (place the mascot)
+    /// Stop dragging (place the mascot) - also detaches from any window
     pub fn stop_drag(&mut self) {
         if self.is_dragging() {
             self.placed_position = self.position;
@@ -460,7 +460,11 @@ impl ClaudeState {
                 phase_time: 0.0,
                 target_rotation: 0.0,
             };
-            tracing::info!("Mascot placed at ({}, {})", self.position.x, self.position.y);
+            // Clear attachment when placing freely
+            self.attached_window = None;
+            self.attachment_target = None;
+            self.mood = Mood::Neutral;
+            tracing::info!("Mascot placed at ({}, {}) - detached", self.position.x, self.position.y);
         }
     }
 

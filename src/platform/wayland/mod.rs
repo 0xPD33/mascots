@@ -604,8 +604,10 @@ impl ApplicationHandler for WaylandApp {
                                     claude_state.await_window_selection();
                                     self.start_window_picker();
                                 } else {
-                                    // Normal release: just place
+                                    // Normal release: detach and place
                                     claude_state.stop_drag();
+                                    self.tmux_monitor.clear();
+                                    tracing::info!("Detached from terminal, mood reset to neutral");
                                 }
                             } else {
                                 // Not dragging: start drag
