@@ -1,6 +1,6 @@
 //! Shader uniform definitions
 
-use crate::core::ClaudeState;
+use crate::core::{ClaudeState, MenuItem};
 use crate::input::Mood;
 
 /// Shader uniforms passed to the GPU
@@ -65,8 +65,38 @@ pub struct Uniforms {
     /// XY scale for state-based squash/stretch
     pub squash_stretch: [f32; 2],   // offset 88, size 8
 
-    /// Final padding to maintain 16-byte alignment
-    pub _pad3: [f32; 4],            // offset 96, size 16 -> total 112
+    /// Speech bubble visibility (0.0 = hidden, 1.0 = visible)
+    pub bubble_visible: f32,        // offset 96, size 4
+
+    /// Speech bubble animation time (for fade in/out)
+    pub bubble_time: f32,           // offset 100, size 4
+
+    /// Menu open state (0.0 = closed, 1.0 = open)
+    pub menu_open: f32,             // offset 104, size 4
+
+    /// Menu open animation time
+    pub menu_time: f32,             // offset 108, size 4
+
+    /// Hovered menu item (0=none, 1=chat, 2=settings, 3=close)
+    pub menu_hovered: f32,          // offset 112, size 4
+
+    /// Chat input active (0.0 = no, 1.0 = yes)
+    pub chat_active: f32,           // offset 116, size 4
+
+    /// Chat input text length (for visual indicator)
+    pub input_length: f32,          // offset 120, size 4
+
+    /// Waiting for AI response (0.0 = no, 1.0 = yes)
+    pub chat_waiting: f32,          // offset 124, size 4
+
+    /// Cursor blink time for input field
+    pub cursor_time: f32,           // offset 128, size 4
+
+    /// Padding to reach 16-byte boundary for vec4
+    pub _pad_align: [f32; 3],       // offset 132, size 12 -> reaches 144
+
+    /// Final padding (vec4 in WGSL, 16-byte aligned)
+    pub _pad3: [f32; 4],            // offset 144, size 16 -> total 160
 }
 
 impl Mood {
@@ -113,6 +143,21 @@ impl Uniforms {
             eye_scale_override: eye_scale,
             mood: state.mood.to_shader_value(),
             squash_stretch: [squash_stretch.x, squash_stretch.y],
+            bubble_visible: if state.current_comment.is_some() { 1.0 } else { 0.0 },
+            bubble_time: state.bubble_time,
+            menu_open: if state.menu.open { 1.0 } else { 0.0 },
+            menu_time: state.menu.open_time,
+            menu_hovered: match state.menu.hovered {
+                MenuItem::None => 0.0,
+                MenuItem::Chat => 1.0,
+                MenuItem::Settings => 2.0,
+                MenuItem::Close => 3.0,
+            },
+            chat_active: if state.menu.chat_active { 1.0 } else { 0.0 },
+            input_length: state.menu.input_text.len() as f32,
+            chat_waiting: if state.menu.waiting { 1.0 } else { 0.0 },
+            cursor_time: state.menu.cursor_time,
+            _pad_align: [0.0, 0.0, 0.0],
             _pad3: [0.0, 0.0, 0.0, 0.0],
         }
     }

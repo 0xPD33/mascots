@@ -21,7 +21,16 @@ struct Uniforms {
     eye_scale_override: f32,     // offset 80 (eye size multiplier)
     mood: f32,                   // offset 84 (0=Neutral, 1=Happy, 2=Curious, 3=Concerned, 4=Excited)
     squash_stretch: vec2<f32>,   // offset 88 (XY scale for deformation)
-    _pad3: vec4<f32>,            // offset 96 (16 bytes) -> total 112
+    bubble_visible: f32,         // offset 96 (speech bubble visibility)
+    bubble_time: f32,            // offset 100 (speech bubble animation time)
+    menu_open: f32,              // offset 104 (menu visibility)
+    menu_time: f32,              // offset 108 (menu animation time)
+    menu_hovered: f32,           // offset 112 (hovered item: 0=none,1=chat,2=settings,3=close)
+    chat_active: f32,            // offset 116 (chat input mode)
+    input_length: f32,           // offset 120 (text length indicator)
+    chat_waiting: f32,           // offset 124 (waiting for response)
+    cursor_time: f32,            // offset 128 (cursor blink time)
+    _pad3: vec4<f32>,            // offset 144 (aligned), size 16 -> total 160
 }
 
 // Mood constants
@@ -400,6 +409,250 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         // Fade from opaque (1.0) to 40% opacity (0.4) based on transition
         let target_opacity = mix(1.0, 0.4, u.translucent_amount);
         alpha *= target_opacity;
+    }
+
+    // === SPEECH BUBBLE - compact glass style ===
+    if (u.bubble_visible > 0.5) {
+        // Compact bubble centered below mascot
+        let bubble_center = center + vec2<f32>(0.0, -0.048);
+        let bubble_p = uv - bubble_center;
+
+        // Smaller dimensions
+        let bubble_width = 0.038;
+        let bubble_height = 0.012;
+        let bubble_radius = 0.007;
+
+        // Rounded rectangle SDF
+        let bq = abs(bubble_p) - vec2<f32>(bubble_width - bubble_radius, bubble_height - bubble_radius);
+        let bubble_d = length(max(bq, vec2<f32>(0.0))) + min(max(bq.x, bq.y), 0.0) - bubble_radius;
+
+        // Small tail pointing up to mascot
+        let tail_p = bubble_p - vec2<f32>(0.0, bubble_height + 0.002);
+        let tail_d = max(abs(tail_p.x) * 2.5 - tail_p.y, tail_p.y - 0.005);
+
+        let speech_d = min(bubble_d, tail_d);
+
+        // Fade in
+        let bubble_fade = clamp(u.bubble_time * 8.0, 0.0, 1.0);
+
+        let bubble_shape = 1.0 - smoothstep(-0.001, 0.001, speech_d);
+
+        // Shadow
+        let bsh_p = bubble_p - vec2<f32>(0.002, -0.002);
+        let bsh_q = abs(bsh_p) - vec2<f32>(bubble_width - bubble_radius, bubble_height - bubble_radius);
+        let bsh_d = length(max(bsh_q, vec2<f32>(0.0))) + min(max(bsh_q.x, bsh_q.y), 0.0) - bubble_radius;
+        let bubble_shadow = exp(-max(bsh_d, 0.0) * 100.0) * 0.15;
+        col = mix(col, vec3<f32>(0.0), bubble_shadow * bubble_fade * (1.0 - bubble_shape));
+
+        // Dark glass
+        let bubble_glass = vec3<f32>(0.08, 0.07, 0.1);
+        col = mix(col, bubble_glass, bubble_shape * bubble_fade * 0.8);
+        alpha = mix(alpha, 0.9, bubble_shape * bubble_fade);
+
+        // Top highlight
+        let bub_hl = exp(-(bubble_p.y - bubble_height + bubble_radius) * 180.0) * bubble_shape;
+        col = mix(col, vec3<f32>(0.25, 0.22, 0.3), bub_hl * 0.3 * bubble_fade);
+
+        // Border glow
+        let bub_border = exp(-abs(bubble_d) * 250.0) * 0.1;
+        col = mix(col, vec3<f32>(0.5, 0.4, 0.6), bub_border * bubble_fade);
+
+        // Animated dots - smaller
+        let dot_spacing = 0.009;
+        for (var i = 0; i < 3; i++) {
+            let dot_x = bubble_center.x + (f32(i) - 1.0) * dot_spacing;
+            let dot_delay = f32(i) * 0.1;
+            let dot_bounce = sin(max(0.0, u.bubble_time * 6.0 - dot_delay)) * 0.0015;
+            let dot_pos = vec2<f32>(dot_x, bubble_center.y + dot_bounce);
+
+            let dot_d = length(uv - dot_pos) - 0.002;
+            let dot_shape = 1.0 - smoothstep(-0.001, 0.001, dot_d);
+            col = mix(col, vec3<f32>(0.6, 0.55, 0.7), dot_shape * bubble_fade * bubble_shape);
+        }
+    }
+
+    // === RIGHT-CLICK MENU - macOS glass pills ===
+    if (u.menu_open > 0.5) {
+        let menu_fade = clamp(u.menu_time * 10.0, 0.0, 1.0);
+        let bounce = 1.0 + sin(menu_fade * 3.14159) * 0.08; // Subtle bounce
+
+        // Menu positioned to the right of mascot - more padding
+        let menu_base = center + vec2<f32>(0.075, 0.0);
+
+        // Button parameters - floating glass circles
+        let pill_radius = 0.0125 * bounce;
+        let pill_spacing = 0.032;
+
+        // === BACKGROUND PANEL ===
+        let panel_p = uv - menu_base;
+        let panel_size = vec2<f32>(0.038, 0.022);
+        let panel_radius = 0.012;
+        let panel_q = abs(panel_p) - (panel_size - vec2<f32>(panel_radius));
+        let panel_d = length(max(panel_q, vec2<f32>(0.0))) + min(max(panel_q.x, panel_q.y), 0.0) - panel_radius;
+
+        let panel_shape = 1.0 - smoothstep(-0.001, 0.001, panel_d);
+
+        // Panel shadow
+        let panel_shadow_p = panel_p - vec2<f32>(0.003, -0.004);
+        let panel_shadow_q = abs(panel_shadow_p) - (panel_size - vec2<f32>(panel_radius));
+        let panel_shadow_d = length(max(panel_shadow_q, vec2<f32>(0.0))) + min(max(panel_shadow_q.x, panel_shadow_q.y), 0.0) - panel_radius;
+        let panel_shadow = exp(-max(panel_shadow_d, 0.0) * 60.0) * 0.25;
+        col = mix(col, vec3<f32>(0.0), panel_shadow * menu_fade * (1.0 - panel_shape));
+
+        // Frosted glass panel
+        let panel_glass = vec3<f32>(0.12, 0.11, 0.14);
+        col = mix(col, panel_glass, panel_shape * menu_fade * 0.7);
+        alpha = mix(alpha, 0.75, panel_shape * menu_fade);
+
+        // Panel top highlight
+        let panel_highlight = exp(-(panel_p.y - panel_size.y + panel_radius) * 100.0) * panel_shape;
+        col = mix(col, vec3<f32>(0.3, 0.28, 0.35), panel_highlight * 0.3 * menu_fade);
+
+        // Subtle border
+        let panel_border = exp(-abs(panel_d) * 150.0) * 0.15;
+        col = mix(col, vec3<f32>(0.4, 0.38, 0.45), panel_border * menu_fade);
+
+        // Two floating glass pills
+        let chat_pos = menu_base + vec2<f32>(-pill_spacing * 0.5, 0.0);
+        let close_pos = menu_base + vec2<f32>(pill_spacing * 0.5, 0.0);
+
+        let chat_hovered = step(0.5, u.menu_hovered) * step(u.menu_hovered, 1.5);
+        let close_hovered = step(2.5, u.menu_hovered);
+
+        // === CHAT PILL ===
+        let chat_p = uv - chat_pos;
+        let chat_d = length(chat_p) - pill_radius;
+
+        // Glass pill shape
+        let chat_pill = 1.0 - smoothstep(-0.001, 0.001, chat_d);
+
+        // macOS frosted glass - light with high transparency
+        let glass_base = vec3<f32>(0.95, 0.95, 0.97);
+        let glass_tint = vec3<f32>(0.85, 0.88, 0.95);
+
+        // Gradient across pill for depth
+        let chat_grad = (chat_p.y / pill_radius) * 0.5 + 0.5;
+        var chat_glass = mix(glass_tint, glass_base, chat_grad);
+
+        // Hover: subtle purple tint
+        chat_glass = mix(chat_glass, vec3<f32>(0.9, 0.85, 1.0), chat_hovered * 0.4);
+
+        // Apply glass with transparency
+        col = mix(col, chat_glass, chat_pill * menu_fade * 0.55);
+        alpha = mix(alpha, 0.85, chat_pill * menu_fade);
+
+        // Soft shadow underneath
+        let chat_shadow_d = length(chat_p - vec2<f32>(0.002, -0.003)) - pill_radius * 1.1;
+        let chat_shadow = exp(-max(chat_shadow_d, 0.0) * 100.0) * 0.2;
+        col = mix(col, vec3<f32>(0.0), chat_shadow * menu_fade * (1.0 - chat_pill));
+
+        // Inner highlight at top
+        let chat_highlight = exp(-(chat_p.y - pill_radius * 0.6) * 120.0) * chat_pill;
+        col = mix(col, vec3<f32>(1.0), chat_highlight * 0.4 * menu_fade);
+
+        // Chat icon - simple speech bubble outline
+        let ci_p = chat_p * 2.2;
+        let bubble_outer = length(ci_p) - 0.012;
+        let bubble_inner = length(ci_p) - 0.007;
+        let bubble_ring = max(bubble_outer, -bubble_inner);
+        let tail_p = ci_p - vec2<f32>(0.008, -0.01);
+        let tail = length(tail_p) - 0.004;
+        let chat_icon_d = min(bubble_ring, tail);
+        let chat_icon = 1.0 - smoothstep(-0.001, 0.002, chat_icon_d);
+        let icon_col = mix(vec3<f32>(0.3, 0.3, 0.4), vec3<f32>(0.5, 0.3, 0.7), chat_hovered);
+        col = mix(col, icon_col, chat_icon * chat_pill * menu_fade * 0.9);
+
+        // === CLOSE PILL ===
+        let close_p = uv - close_pos;
+        let close_d = length(close_p) - pill_radius;
+        let close_pill = 1.0 - smoothstep(-0.001, 0.001, close_d);
+
+        // Glass with slight warm tint on hover
+        let close_grad = (close_p.y / pill_radius) * 0.5 + 0.5;
+        var close_glass = mix(glass_tint, glass_base, close_grad);
+        close_glass = mix(close_glass, vec3<f32>(1.0, 0.9, 0.9), close_hovered * 0.3);
+
+        col = mix(col, close_glass, close_pill * menu_fade * 0.55);
+        alpha = mix(alpha, 0.85, close_pill * menu_fade);
+
+        // Shadow
+        let close_shadow_d = length(close_p - vec2<f32>(0.002, -0.003)) - pill_radius * 1.1;
+        let close_shadow = exp(-max(close_shadow_d, 0.0) * 100.0) * 0.2;
+        col = mix(col, vec3<f32>(0.0), close_shadow * menu_fade * (1.0 - close_pill));
+
+        // Highlight
+        let close_highlight = exp(-(close_p.y - pill_radius * 0.6) * 120.0) * close_pill;
+        col = mix(col, vec3<f32>(1.0), close_highlight * 0.4 * menu_fade);
+
+        // X icon - clean lines
+        let xi_p = close_p * 2.5;
+        let x_d1 = abs(xi_p.x + xi_p.y) - 0.0018;
+        let x_d2 = abs(xi_p.x - xi_p.y) - 0.0018;
+        let x_bound = max(abs(xi_p.x), abs(xi_p.y)) - 0.009;
+        let x_d = max(min(x_d1, x_d2), x_bound);
+        let x_icon = 1.0 - smoothstep(-0.001, 0.001, x_d);
+        let x_col = mix(vec3<f32>(0.35, 0.3, 0.3), vec3<f32>(0.8, 0.3, 0.35), close_hovered);
+        col = mix(col, x_col, x_icon * close_pill * menu_fade * 0.9);
+
+        // === CHAT INPUT MODE - compact pill ===
+        if (u.chat_active > 0.5) {
+            // Small input pill below the menu
+            let input_center = menu_base + vec2<f32>(0.0, -0.042);
+            let input_w = 0.042;
+            let input_h = 0.01;
+            let input_r = 0.006;
+            let input_p = uv - input_center;
+            let input_q = abs(input_p) - vec2<f32>(input_w - input_r, input_h - input_r);
+            let input_d = length(max(input_q, vec2<f32>(0.0))) + min(max(input_q.x, input_q.y), 0.0) - input_r;
+
+            let input_shape = 1.0 - smoothstep(-0.001, 0.001, input_d);
+
+            // Shadow
+            let inp_sh_p = input_p - vec2<f32>(0.002, -0.002);
+            let inp_sh_q = abs(inp_sh_p) - vec2<f32>(input_w - input_r, input_h - input_r);
+            let inp_sh_d = length(max(inp_sh_q, vec2<f32>(0.0))) + min(max(inp_sh_q.x, inp_sh_q.y), 0.0) - input_r;
+            let inp_shadow = exp(-max(inp_sh_d, 0.0) * 100.0) * 0.15;
+            col = mix(col, vec3<f32>(0.0), inp_shadow * menu_fade * (1.0 - input_shape));
+
+            // Dark input field
+            let input_bg = vec3<f32>(0.05, 0.04, 0.07);
+            col = mix(col, input_bg, input_shape * menu_fade * 0.85);
+            alpha = mix(alpha, 0.9, input_shape * menu_fade);
+
+            // Subtle border
+            let inp_border = exp(-abs(input_d) * 200.0) * 0.15;
+            col = mix(col, vec3<f32>(0.4, 0.35, 0.5), inp_border * menu_fade);
+
+            // Blinking cursor - thin line
+            let cursor_blink = step(0.5, fract(u.cursor_time * 2.0));
+            let cursor_x = input_center.x - input_w + 0.006 + min(u.input_length * 0.003, input_w * 1.6);
+            let cursor_p = uv - vec2<f32>(cursor_x, input_center.y);
+            let cursor_d = max(abs(cursor_p.x) - 0.0008, abs(cursor_p.y) - 0.006);
+            let cursor_shape = 1.0 - smoothstep(-0.001, 0.001, cursor_d);
+            col = mix(col, vec3<f32>(0.8, 0.7, 0.95), cursor_shape * cursor_blink * menu_fade * input_shape);
+
+            // Text dots - smaller
+            let chars_to_show = min(u.input_length, 10.0);
+            for (var ci = 0; ci < 10; ci++) {
+                if (f32(ci) < chars_to_show) {
+                    let char_x = input_center.x - input_w + 0.007 + f32(ci) * 0.006;
+                    let char_d = length(uv - vec2<f32>(char_x, input_center.y)) - 0.0018;
+                    let char_shape = 1.0 - smoothstep(-0.001, 0.001, char_d);
+                    col = mix(col, vec3<f32>(0.7, 0.65, 0.8), char_shape * menu_fade * input_shape);
+                }
+            }
+
+            // Waiting spinner - smaller
+            if (u.chat_waiting > 0.5) {
+                for (var wi = 0; wi < 3; wi++) {
+                    let wait_angle = t * 5.0 + f32(wi) * 2.094;
+                    let wait_pos = input_center + vec2<f32>(cos(wait_angle) * 0.01, sin(wait_angle) * 0.005);
+                    let wait_d = length(uv - wait_pos) - 0.002;
+                    let wait_shape = 1.0 - smoothstep(-0.001, 0.001, wait_d);
+                    col = mix(col, vec3<f32>(0.6, 0.45, 0.8), wait_shape * menu_fade * input_shape);
+                }
+            }
+        }
     }
 
     return vec4<f32>(col * alpha, alpha);

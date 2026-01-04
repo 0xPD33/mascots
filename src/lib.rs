@@ -4,6 +4,7 @@
 //! companion overlays. It handles rendering, input, platform abstraction,
 //! and can be extended with custom providers for different behaviors.
 
+pub mod ai;
 pub mod app;
 pub mod config;
 pub mod core;

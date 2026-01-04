@@ -1,7 +1,8 @@
 //! Wayland platform implementation using winit with layer-shell support
 
+use crate::ai::AiOrchestrator;
 use crate::config::Config;
-use crate::core::{AttachmentTarget, ClaudeState, Vec2};
+use crate::core::{AttachmentTarget, ClaudeState, MenuItem, Vec2};
 use crate::input::{kwin_window_picker, TmuxMonitor, WindowInfo};
 use crate::renderer::Uniforms;
 use anyhow::Result;
@@ -10,11 +11,13 @@ use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
+use tokio::runtime::Handle;
 use winit::{
     application::ApplicationHandler,
     dpi::PhysicalSize,
-    event::{ElementState, Modifiers, WindowEvent},
+    event::{ButtonSource, ElementState, Modifiers, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::{Key, NamedKey},
     window::{Window, WindowAttributes, WindowId},
 };
 
@@ -37,8 +40,15 @@ impl WaylandPlatform {
     }
 
     pub fn run(self) -> Result<()> {
+        // Create a tokio runtime for async operations (API calls)
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
+        let tokio_handle = runtime.handle().clone();
+
         let event_loop = EventLoop::new()?;
-        let mut app = WaylandApp::new(self.config);
+        let mut app = WaylandApp::new(self.config, tokio_handle);
         event_loop.run_app(&mut app)?;
         Ok(())
     }
@@ -74,10 +84,12 @@ struct WaylandApp {
     window_picker_rx: Option<mpsc::Receiver<WindowInfo>>,
     tmux_monitor: TmuxMonitor,
     last_tmux_refresh: Instant,
+    ai_orchestrator: AiOrchestrator,
+    tokio_handle: Handle,
 }
 
 impl WaylandApp {
-    fn new(config: Config) -> Self {
+    fn new(config: Config, tokio_handle: Handle) -> Self {
         Self {
             config,
             windows: HashMap::new(),
@@ -91,6 +103,8 @@ impl WaylandApp {
             window_picker_rx: None,
             tmux_monitor: TmuxMonitor::new(),
             last_tmux_refresh: Instant::now(),
+            ai_orchestrator: AiOrchestrator::new(),
+            tokio_handle,
         }
     }
 
@@ -477,6 +491,9 @@ impl ApplicationHandler for WaylandApp {
             claude_state.update_outline_transition(self.is_hovering, dt);
             let should_be_translucent = self.modifiers.state().shift_key() && claude_state.is_dragging();
             claude_state.update_translucent_transition(should_be_translucent, dt);
+
+            // Update menu animation
+            claude_state.update_menu(dt);
         }
 
         // Periodically refresh tmux context (every 2 seconds when session is active)
@@ -487,11 +504,43 @@ impl ApplicationHandler for WaylandApp {
                 self.last_tmux_refresh = now;
 
                 // Update mascot mood based on tmux analysis
+                let mood = self.tmux_monitor.mood();
                 if let Some(ref mut claude_state) = self.claude_state {
-                    let mood = self.tmux_monitor.mood();
                     claude_state.set_mood(mood);
                 }
+
+                // AI commentary polling (every 5 seconds, checked internally)
+                if self.ai_orchestrator.should_poll() {
+                    if let Some(ref context) = self.tmux_monitor.session_context {
+                        let context = context.clone();
+                        let handle = self.tokio_handle.clone();
+
+                        // Spawn async task for API call
+                        let result = handle.block_on(
+                            self.ai_orchestrator.process_context(&context, mood)
+                        );
+
+                        if let Err(e) = result {
+                            tracing::debug!(error = %e, "AI processing error");
+                        }
+
+                        // Update mascot's speech bubble
+                        if let Some(ref mut claude_state) = self.claude_state {
+                            let comment = self.ai_orchestrator.current_comment().map(|s| s.to_string());
+                            claude_state.set_comment(comment.clone());
+
+                            if let Some(ref c) = comment {
+                                tracing::info!(comment = c.as_str(), "Mascot says");
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        // Update bubble animation
+        if let Some(ref mut claude_state) = self.claude_state {
+            claude_state.update_bubble(dt);
         }
 
         // Update input region to match mascot position
@@ -553,13 +602,21 @@ impl ApplicationHandler for WaylandApp {
                 self.pointer_y = position.y;
 
                 // Check if hovering over mascot
-                if let Some(ref claude_state) = self.claude_state {
+                if let Some(ref mut claude_state) = self.claude_state {
                     let screen_size = if let Some(ws) = self.windows.get(&window_id) {
                         (ws.width, ws.height)
                     } else {
                         (1920, 1080)
                     };
                     self.is_hovering = claude_state.contains_point(position.x as f32, position.y as f32, screen_size);
+
+                    // Update menu hover if menu is open
+                    if claude_state.menu.open {
+                        let min_res = screen_size.0.min(screen_size.1) as f32;
+                        let rel_x = (position.x as f32 - claude_state.position.x) / min_res;
+                        let rel_y = (position.y as f32 - claude_state.position.y) / min_res;
+                        claude_state.update_menu_hover(rel_x, rel_y);
+                    }
                 }
 
                 tracing::debug!("Pointer moved: ({}, {})", position.x, position.y);
@@ -584,7 +641,6 @@ impl ApplicationHandler for WaylandApp {
                     self.modifiers.state().shift_key()
                 );
 
-                // Left click - toggle drag only if clicking on mascot
                 if state == ElementState::Pressed {
                     if let Some(ref mut claude_state) = self.claude_state {
                         // Get window dimensions for hit test
@@ -594,24 +650,60 @@ impl ApplicationHandler for WaylandApp {
                             (1920, 1080)
                         };
 
-                        // Check if click is on the mascot
-                        if claude_state.contains_point(position.x as f32, position.y as f32, screen_size) {
-                            if claude_state.is_dragging() {
-                                // Was dragging, now releasing
-                                if self.modifiers.state().shift_key() {
-                                    // Shift held: trigger window picker
-                                    tracing::info!("Shift+click detected - starting window picker");
-                                    claude_state.await_window_selection();
-                                    self.start_window_picker();
-                                } else {
-                                    // Normal release: detach and place
-                                    claude_state.stop_drag();
-                                    self.tmux_monitor.clear();
-                                    tracing::info!("Detached from terminal, mood reset to neutral");
+                        let on_mascot = claude_state.contains_point(position.x as f32, position.y as f32, screen_size);
+                        let is_attached = claude_state.attachment_target.is_some();
+
+                        // Right-click handling
+                        if matches!(button, ButtonSource::Mouse(MouseButton::Right)) {
+                            if on_mascot && !claude_state.is_dragging() && !is_attached {
+                                // Right-click on unattached mascot: toggle menu
+                                claude_state.toggle_menu();
+                                tracing::info!("Menu toggled: {}", claude_state.menu.open);
+                            }
+                            return;
+                        }
+
+                        // Left-click handling
+                        if matches!(button, ButtonSource::Mouse(MouseButton::Left)) {
+                            // If menu is open, check for menu item clicks
+                            if claude_state.menu.open {
+                                if let Some(item) = claude_state.click_menu_item() {
+                                    match item {
+                                        MenuItem::Chat => {
+                                            tracing::info!("Chat mode activated");
+                                        }
+                                        MenuItem::Close => {
+                                            tracing::info!("Close requested via menu");
+                                            self.running = false;
+                                        }
+                                        MenuItem::Settings => {
+                                            tracing::info!("Settings clicked (not implemented)");
+                                        }
+                                        MenuItem::None => {}
+                                    }
                                 }
-                            } else {
-                                // Not dragging: start drag
-                                claude_state.start_drag();
+                                return;
+                            }
+
+                            // Normal mascot interaction
+                            if on_mascot {
+                                if claude_state.is_dragging() {
+                                    // Was dragging, now releasing
+                                    if self.modifiers.state().shift_key() {
+                                        // Shift held: trigger window picker
+                                        tracing::info!("Shift+click detected - starting window picker");
+                                        claude_state.await_window_selection();
+                                        self.start_window_picker();
+                                    } else {
+                                        // Normal release: detach and place
+                                        claude_state.stop_drag();
+                                        self.tmux_monitor.clear();
+                                        tracing::info!("Detached from terminal, mood reset to neutral");
+                                    }
+                                } else {
+                                    // Not dragging: start drag
+                                    claude_state.start_drag();
+                                }
                             }
                         }
                     }
@@ -630,6 +722,57 @@ impl ApplicationHandler for WaylandApp {
                     self.pointer_y = claude_state.position.y as f64;
                 }
                 tracing::info!("Pointer LEFT our surface");
+            }
+
+            WindowEvent::KeyboardInput { event, .. } => {
+                // Only handle key presses when chat is active
+                if let Some(ref mut claude_state) = self.claude_state {
+                    if claude_state.menu.chat_active && event.state == ElementState::Pressed {
+                        match &event.logical_key {
+                            Key::Named(NamedKey::Escape) => {
+                                // Close chat/menu on escape
+                                claude_state.close_menu();
+                                tracing::info!("Chat cancelled");
+                            }
+                            Key::Named(NamedKey::Backspace) => {
+                                claude_state.chat_input_backspace();
+                            }
+                            Key::Named(NamedKey::Enter) => {
+                                if let Some(message) = claude_state.chat_submit() {
+                                    tracing::info!(msg = %message, "Chat submitted");
+
+                                    // Submit to AI and get response
+                                    let handle = self.tokio_handle.clone();
+                                    let result = handle.block_on(
+                                        self.ai_orchestrator.chat_message(&message)
+                                    );
+
+                                    match result {
+                                        Ok(response) => {
+                                            claude_state.set_comment(Some(response.clone()));
+                                            claude_state.chat_response_received();
+                                            tracing::info!(response = %response, "AI response");
+                                        }
+                                        Err(e) => {
+                                            claude_state.set_comment(Some("Error getting response".to_string()));
+                                            claude_state.chat_response_received();
+                                            tracing::error!(error = %e, "Chat error");
+                                        }
+                                    }
+                                }
+                            }
+                            Key::Character(c) => {
+                                // Add character to input
+                                for ch in c.chars() {
+                                    if !ch.is_control() {
+                                        claude_state.chat_input_char(ch);
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             }
 
             _ => {}

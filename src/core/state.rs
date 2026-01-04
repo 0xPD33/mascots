@@ -46,6 +46,35 @@ pub enum Visibility {
     FadingIn,
 }
 
+/// Menu item identifiers
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum MenuItem {
+    #[default]
+    None,
+    Chat,
+    Settings,
+    Close,
+}
+
+/// Menu/chat interaction state
+#[derive(Debug, Clone, Default)]
+pub struct MenuState {
+    /// Whether menu is open
+    pub open: bool,
+    /// Menu open animation time
+    pub open_time: f32,
+    /// Currently hovered menu item
+    pub hovered: MenuItem,
+    /// Whether in chat input mode
+    pub chat_active: bool,
+    /// Current chat input text
+    pub input_text: String,
+    /// Whether waiting for AI response
+    pub waiting: bool,
+    /// Cursor blink time for input
+    pub cursor_time: f32,
+}
+
 /// Mascot placement mode
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PlacementMode {
@@ -154,6 +183,15 @@ pub struct ClaudeState {
     /// Animated mood value (for smooth transitions)
     pub mood_transition: f32,
 
+    /// Current AI comment to display in speech bubble
+    pub current_comment: Option<String>,
+
+    /// Speech bubble animation time
+    pub bubble_time: f32,
+
+    /// Right-click menu state
+    pub menu: MenuState,
+
     // Configuration values
     smoothing_factor: f32,
     hover_transition_speed: f32,
@@ -185,6 +223,9 @@ impl ClaudeState {
             eye_state: EyeState::Normal,
             mood: Mood::Neutral,
             mood_transition: 0.0,
+            current_comment: None,
+            bubble_time: 0.0,
+            menu: MenuState::default(),
             smoothing_factor: config.behavior.smoothing,
             hover_transition_speed: config.behavior.hover_transition_speed,
         }
@@ -193,6 +234,137 @@ impl ClaudeState {
     /// Set the current mood (from tmux analysis)
     pub fn set_mood(&mut self, mood: Mood) {
         self.mood = mood;
+    }
+
+    /// Set the current AI comment (for speech bubble)
+    pub fn set_comment(&mut self, comment: Option<String>) {
+        let had_comment = self.current_comment.is_some();
+        let has_comment = comment.is_some();
+
+        self.current_comment = comment;
+
+        // Reset bubble time when comment appears
+        if !had_comment && has_comment {
+            self.bubble_time = 0.0;
+        }
+    }
+
+    /// Update bubble animation time
+    pub fn update_bubble(&mut self, dt: f32) {
+        if self.current_comment.is_some() {
+            self.bubble_time += dt;
+        }
+    }
+
+    /// Toggle menu open/closed
+    pub fn toggle_menu(&mut self) {
+        self.menu.open = !self.menu.open;
+        if self.menu.open {
+            self.menu.open_time = 0.0;
+            self.menu.hovered = MenuItem::None;
+            self.menu.chat_active = false;
+        }
+    }
+
+    /// Close the menu
+    pub fn close_menu(&mut self) {
+        self.menu.open = false;
+        self.menu.chat_active = false;
+        self.menu.input_text.clear();
+        self.menu.waiting = false;
+    }
+
+    /// Update menu animations
+    pub fn update_menu(&mut self, dt: f32) {
+        if self.menu.open {
+            self.menu.open_time += dt;
+        }
+        if self.menu.chat_active {
+            self.menu.cursor_time += dt;
+        }
+    }
+
+    /// Set hovered menu item based on mouse position relative to mascot
+    pub fn update_menu_hover(&mut self, rel_x: f32, rel_y: f32) {
+        if !self.menu.open || self.menu.chat_active {
+            self.menu.hovered = MenuItem::None;
+            return;
+        }
+
+        // Menu: glass panel with two pills
+        // menu_base = (0.075, 0), spacing = 0.032
+        // Chat at (0.059, 0), Close at (0.091, 0)
+        // Pill radius ~0.0125
+
+        // Chat button (left)
+        let chat_dist = ((rel_x - 0.059).powi(2) + rel_y.powi(2)).sqrt();
+        // Close button (right)
+        let close_dist = ((rel_x - 0.091).powi(2) + rel_y.powi(2)).sqrt();
+
+        if chat_dist < 0.017 {
+            self.menu.hovered = MenuItem::Chat;
+        } else if close_dist < 0.017 {
+            self.menu.hovered = MenuItem::Close;
+        } else {
+            self.menu.hovered = MenuItem::None;
+        }
+    }
+
+    /// Handle menu item click, returns true if handled
+    pub fn click_menu_item(&mut self) -> Option<MenuItem> {
+        if !self.menu.open {
+            return None;
+        }
+
+        let clicked = self.menu.hovered;
+        match clicked {
+            MenuItem::Chat => {
+                self.menu.chat_active = true;
+                self.menu.cursor_time = 0.0;
+                self.menu.input_text.clear();
+                Some(MenuItem::Chat)
+            }
+            MenuItem::Close => {
+                self.close_menu();
+                Some(MenuItem::Close)
+            }
+            _ => None,
+        }
+    }
+
+    /// Add character to chat input
+    pub fn chat_input_char(&mut self, c: char) {
+        if self.menu.chat_active && !self.menu.waiting {
+            if self.menu.input_text.len() < 100 {
+                self.menu.input_text.push(c);
+            }
+        }
+    }
+
+    /// Handle backspace in chat input
+    pub fn chat_input_backspace(&mut self) {
+        if self.menu.chat_active && !self.menu.waiting {
+            self.menu.input_text.pop();
+        }
+    }
+
+    /// Submit chat input, returns the text if any
+    pub fn chat_submit(&mut self) -> Option<String> {
+        if self.menu.chat_active && !self.menu.waiting && !self.menu.input_text.is_empty() {
+            self.menu.waiting = true;
+            Some(self.menu.input_text.clone())
+        } else {
+            None
+        }
+    }
+
+    /// Set chat response received
+    pub fn chat_response_received(&mut self) {
+        self.menu.waiting = false;
+        self.menu.input_text.clear();
+        self.menu.chat_active = false;
+        self.menu.open = false;
+        self.menu.open_time = 0.0;
     }
 
     const PICKUP_DURATION: f32 = 0.15;
@@ -464,6 +636,8 @@ impl ClaudeState {
             self.attached_window = None;
             self.attachment_target = None;
             self.mood = Mood::Neutral;
+            self.current_comment = None;
+            self.bubble_time = 0.0;
             tracing::info!("Mascot placed at ({}, {}) - detached", self.position.x, self.position.y);
         }
     }

@@ -1,5 +1,6 @@
 //! Mascots - Animated desktop companion that follows cursor and reacts to your environment
 
+mod ai;
 mod app;
 mod config;
 mod core;

@@ -15,7 +15,7 @@ pub struct TmuxMonitor {
     /// Cached pane content (legacy single-pane)
     cached_content: Option<String>,
     /// Full session context with all panes
-    session_context: Option<SessionContext>,
+    pub session_context: Option<SessionContext>,
     /// Last time we refreshed context
     last_refresh: Option<Instant>,
 }
