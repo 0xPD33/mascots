@@ -17,6 +17,9 @@ pub struct Config {
 
     #[serde(default)]
     pub advanced: AdvancedConfig,
+
+    #[serde(default)]
+    pub ai: AiConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +68,28 @@ pub struct AdvancedConfig {
     /// Multi-monitor behavior: "all", "primary", or "cursor"
     #[serde(default = "default_multi_monitor")]
     pub multi_monitor: String,
+}
+
+/// AI provider for chat and commentary
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AiProvider {
+    /// Anthropic Claude API (uses ANTHROPIC_API_KEY)
+    #[default]
+    Claude,
+    /// OpenRouter API (uses OPENROUTER_API_KEY)
+    OpenRouter,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiConfig {
+    /// Which AI provider to use
+    #[serde(default)]
+    pub provider: AiProvider,
+
+    /// Model to use (provider-specific, empty = default)
+    #[serde(default)]
+    pub model: String,
 }
 
 // Default value functions
@@ -124,6 +149,15 @@ impl Default for AdvancedConfig {
     }
 }
 
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            provider: AiProvider::default(),
+            model: String::new(),
+        }
+    }
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -131,6 +165,7 @@ impl Default for Config {
             behavior: BehaviorConfig::default(),
             terminal_detection: TerminalDetectionConfig::default(),
             advanced: AdvancedConfig::default(),
+            ai: AiConfig::default(),
         }
     }
 }

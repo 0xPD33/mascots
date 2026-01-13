@@ -23,6 +23,7 @@ tokio = { version = "1.40", features = ["sync", "rt-multi-thread", "net", "io-ut
 # Graphics
 wgpu = "24"
 glam = "0.29"
+glyphon = "0.8"
 
 # Windowing with layer-shell support (SergioRibera's fork)
 winit = { version = "0.30.5", git = "https://github.com/SergioRibera/winit", branch = "layer_shell" }

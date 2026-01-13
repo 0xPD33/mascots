@@ -1,7 +1,8 @@
 //! AI orchestrator for generating mascot commentary
 //!
-//! Watches terminal activity and generates brief, useful comments via Claude API.
+//! Watches terminal activity and generates brief, useful comments via Claude or OpenRouter API.
 
+use crate::config::{AiConfig, AiProvider};
 use crate::input::{Mood, SessionContext};
 use anyhow::Result;
 use std::env;
@@ -37,8 +38,12 @@ const CHAT_SYSTEM_PROMPT: &str = r#"You are a friendly coding companion mascot. 
 pub struct AiOrchestrator {
     /// HTTP client for API calls
     client: reqwest::Client,
-    /// API key (from ANTHROPIC_API_KEY env var)
+    /// API key
     api_key: Option<String>,
+    /// Which provider to use
+    provider: AiProvider,
+    /// Model override (empty = use default)
+    model: String,
     /// Last time we made an API call
     last_call: Option<Instant>,
     /// Minimum interval between API calls
@@ -61,26 +66,40 @@ impl std::fmt::Debug for AiOrchestrator {
 }
 
 impl AiOrchestrator {
-    /// Create a new orchestrator
-    pub fn new() -> Self {
-        let api_key = env::var("ANTHROPIC_API_KEY").ok();
+    /// Create a new orchestrator with config
+    pub fn with_config(config: &AiConfig) -> Self {
+        let provider = config.provider;
+        let model = config.model.clone();
+
+        let (api_key, env_var_name) = match provider {
+            AiProvider::Claude => (env::var("ANTHROPIC_API_KEY").ok(), "ANTHROPIC_API_KEY"),
+            AiProvider::OpenRouter => (env::var("OPENROUTER_API_KEY").ok(), "OPENROUTER_API_KEY"),
+        };
+
         let api_available = api_key.is_some();
 
         if api_available {
-            tracing::info!("AI orchestrator initialized with API key");
+            tracing::info!(provider = ?provider, "AI orchestrator initialized");
         } else {
-            tracing::warn!("ANTHROPIC_API_KEY not set - AI commentary disabled");
+            tracing::warn!("{} not set - AI commentary disabled", env_var_name);
         }
 
         Self {
             client: reqwest::Client::new(),
             api_key,
+            provider,
+            model,
             last_call: None,
             poll_interval: Duration::from_secs(5),
             current_comment: None,
             last_content_hash: 0,
             api_available,
         }
+    }
+
+    /// Create a new orchestrator with defaults
+    pub fn new() -> Self {
+        Self::with_config(&AiConfig::default())
     }
 
     /// Check if enough time has passed for a new API call
@@ -128,7 +147,7 @@ impl AiOrchestrator {
         }
 
         // Make API call
-        match self.call_claude_api(&user_message).await {
+        match self.call_ai_api(&user_message).await {
             Ok(response) => {
                 let response = response.trim();
                 if response == "-" || response.is_empty() {
@@ -287,10 +306,24 @@ impl AiOrchestrator {
         msg
     }
 
-    /// Call Claude API
-    async fn call_claude_api(&self, user_message: &str) -> Result<String> {
+    /// Call the configured AI API for commentary
+    async fn call_ai_api(&self, user_message: &str) -> Result<String> {
+        match self.provider {
+            AiProvider::Claude => self.call_claude_api(user_message, SYSTEM_PROMPT, 50).await,
+            AiProvider::OpenRouter => self.call_openrouter_api(user_message, SYSTEM_PROMPT, 50).await,
+        }
+    }
+
+    /// Call Anthropic Claude API
+    async fn call_claude_api(&self, user_message: &str, system: &str, max_tokens: u32) -> Result<String> {
         let api_key = self.api_key.as_ref()
             .ok_or_else(|| anyhow::anyhow!("No API key"))?;
+
+        let model = if self.model.is_empty() {
+            "claude-sonnet-4-20250514"
+        } else {
+            &self.model
+        };
 
         let response = self.client
             .post("https://api.anthropic.com/v1/messages")
@@ -298,9 +331,9 @@ impl AiOrchestrator {
             .header("anthropic-version", "2023-06-01")
             .header("content-type", "application/json")
             .json(&serde_json::json!({
-                "model": "claude-sonnet-4-20250514",
-                "max_tokens": 50,
-                "system": SYSTEM_PROMPT,
+                "model": model,
+                "max_tokens": max_tokens,
+                "system": system,
                 "messages": [
                     {"role": "user", "content": user_message}
                 ]
@@ -325,22 +358,27 @@ impl AiOrchestrator {
         Ok(text.to_string())
     }
 
-    /// Send a direct chat message and get a response
-    pub async fn chat_message(&mut self, message: &str) -> Result<String> {
+    /// Call OpenRouter API (OpenAI-compatible)
+    async fn call_openrouter_api(&self, user_message: &str, system: &str, max_tokens: u32) -> Result<String> {
         let api_key = self.api_key.as_ref()
-            .ok_or_else(|| anyhow::anyhow!("No API key - set ANTHROPIC_API_KEY"))?;
+            .ok_or_else(|| anyhow::anyhow!("No API key"))?;
+
+        let model = if self.model.is_empty() {
+            "anthropic/claude-sonnet-4"
+        } else {
+            &self.model
+        };
 
         let response = self.client
-            .post("https://api.anthropic.com/v1/messages")
-            .header("x-api-key", api_key)
-            .header("anthropic-version", "2023-06-01")
+            .post("https://openrouter.ai/api/v1/chat/completions")
+            .header("Authorization", format!("Bearer {}", api_key))
             .header("content-type", "application/json")
             .json(&serde_json::json!({
-                "model": "claude-sonnet-4-20250514",
-                "max_tokens": 150,
-                "system": CHAT_SYSTEM_PROMPT,
+                "model": model,
+                "max_tokens": max_tokens,
                 "messages": [
-                    {"role": "user", "content": message}
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": user_message}
                 ]
             }))
             .send()
@@ -354,16 +392,35 @@ impl AiOrchestrator {
 
         let json: serde_json::Value = response.json().await?;
 
-        let text = json["content"]
+        let text = json["choices"]
             .as_array()
             .and_then(|arr| arr.first())
-            .and_then(|block| block["text"].as_str())
-            .unwrap_or("I'm not sure how to respond to that.");
-
-        // Update current comment with the response
-        self.current_comment = Some(text.to_string());
+            .and_then(|choice| choice["message"]["content"].as_str())
+            .unwrap_or("-");
 
         Ok(text.to_string())
+    }
+
+    /// Send a direct chat message and get a response
+    pub async fn chat_message(&mut self, message: &str) -> Result<String> {
+        let env_var_name = match self.provider {
+            AiProvider::Claude => "ANTHROPIC_API_KEY",
+            AiProvider::OpenRouter => "OPENROUTER_API_KEY",
+        };
+
+        if self.api_key.is_none() {
+            anyhow::bail!("No API key - set {}", env_var_name);
+        }
+
+        let text = match self.provider {
+            AiProvider::Claude => self.call_claude_api(message, CHAT_SYSTEM_PROMPT, 150).await?,
+            AiProvider::OpenRouter => self.call_openrouter_api(message, CHAT_SYSTEM_PROMPT, 150).await?,
+        };
+
+        // Update current comment with the response
+        self.current_comment = Some(text.clone());
+
+        Ok(text)
     }
 }
 

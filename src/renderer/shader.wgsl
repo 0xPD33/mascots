@@ -623,24 +623,13 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             let inp_border = exp(-abs(input_d) * 200.0) * 0.15;
             col = mix(col, vec3<f32>(0.4, 0.35, 0.5), inp_border * menu_fade);
 
-            // Blinking cursor - thin line
+            // Blinking cursor - thin line (text is rendered by glyphon)
             let cursor_blink = step(0.5, fract(u.cursor_time * 2.0));
             let cursor_x = input_center.x - input_w + 0.006 + min(u.input_length * 0.003, input_w * 1.6);
             let cursor_p = uv - vec2<f32>(cursor_x, input_center.y);
             let cursor_d = max(abs(cursor_p.x) - 0.0008, abs(cursor_p.y) - 0.006);
             let cursor_shape = 1.0 - smoothstep(-0.001, 0.001, cursor_d);
             col = mix(col, vec3<f32>(0.8, 0.7, 0.95), cursor_shape * cursor_blink * menu_fade * input_shape);
-
-            // Text dots - smaller
-            let chars_to_show = min(u.input_length, 10.0);
-            for (var ci = 0; ci < 10; ci++) {
-                if (f32(ci) < chars_to_show) {
-                    let char_x = input_center.x - input_w + 0.007 + f32(ci) * 0.006;
-                    let char_d = length(uv - vec2<f32>(char_x, input_center.y)) - 0.0018;
-                    let char_shape = 1.0 - smoothstep(-0.001, 0.001, char_d);
-                    col = mix(col, vec3<f32>(0.7, 0.65, 0.8), char_shape * menu_fade * input_shape);
-                }
-            }
 
             // Waiting spinner - smaller
             if (u.chat_waiting > 0.5) {

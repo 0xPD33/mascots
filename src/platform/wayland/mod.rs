@@ -4,7 +4,7 @@ use crate::ai::AiOrchestrator;
 use crate::config::Config;
 use crate::core::{AttachmentTarget, ClaudeState, MenuItem, Vec2};
 use crate::input::{kwin_window_picker, TmuxMonitor, WindowInfo};
-use crate::renderer::Uniforms;
+use crate::renderer::{TextRenderer, Uniforms};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -62,6 +62,7 @@ struct RenderState {
     pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
+    text_renderer: TextRenderer,
 }
 
 struct WindowState {
@@ -90,6 +91,7 @@ struct WaylandApp {
 
 impl WaylandApp {
     fn new(config: Config, tokio_handle: Handle) -> Self {
+        let ai_orchestrator = AiOrchestrator::with_config(&config.ai);
         Self {
             config,
             windows: HashMap::new(),
@@ -103,7 +105,7 @@ impl WaylandApp {
             window_picker_rx: None,
             tmux_monitor: TmuxMonitor::new(),
             last_tmux_refresh: Instant::now(),
-            ai_orchestrator: AiOrchestrator::new(),
+            ai_orchestrator,
             tokio_handle,
         }
     }
@@ -248,6 +250,8 @@ impl WaylandApp {
             cache: None,
         });
 
+        let text_renderer = TextRenderer::new(&device, &queue, format);
+
         Some(RenderState {
             surface,
             surface_config,
@@ -256,29 +260,64 @@ impl WaylandApp {
             pipeline,
             uniform_buffer,
             bind_group,
+            text_renderer,
         })
     }
 
     fn render(&mut self, window_id: WindowId) {
-        let Some(window_state) = self.windows.get(&window_id) else {
+        let Some(window_state) = self.windows.get_mut(&window_id) else {
             return;
         };
-        let Some(ref render) = window_state.render_state else {
+        let Some(ref mut render) = window_state.render_state else {
             return;
         };
         let Some(ref claude_state) = self.claude_state else {
             return;
         };
 
+        let width = window_state.width;
+        let height = window_state.height;
+
         let uniforms = Uniforms::from_state(
             claude_state,
-            (window_state.width, window_state.height),
+            (width, height),
             self.config.appearance.scale,
             (self.pointer_x as f32, self.pointer_y as f32),
         );
         render
             .queue
             .write_buffer(&render.uniform_buffer, 0, bytemuck::bytes_of(&uniforms));
+
+        // Prepare text rendering if chat is active
+        let chat_active = claude_state.menu.chat_active;
+        let input_text = claude_state.menu.input_text.clone();
+        if chat_active && !input_text.is_empty() {
+            // Calculate text position to match shader's input field location
+            // Shader uses centered normalized coords: pos = (pixel - 0.5*res) / min_res
+            // menu_base = center + (0.075, 0.0)  -- to the right of mascot
+            // input_center = menu_base + (0.0, -0.042)  -- above menu (negative Y = up)
+            // input_w = 0.042 (half-width), so left edge at input_center.x - 0.042
+            let min_res = (width as f32).min(height as f32);
+            let mascot_x = claude_state.position.x;
+            let mascot_y = claude_state.position.y;
+
+            // Input field left edge X: mascot_x + (0.075 - 0.042) * min_res + small padding
+            let text_x = mascot_x + 0.037 * min_res;
+            // Input field Y: mascot_y - 0.042 * min_res (above mascot), adjust for text centering
+            let text_y = mascot_y - 0.042 * min_res - 5.0;
+
+            if let Err(e) = render.text_renderer.prepare(
+                &render.device,
+                &render.queue,
+                width,
+                height,
+                &input_text,
+                text_x,
+                text_y,
+            ) {
+                tracing::warn!("Failed to prepare text: {:?}", e);
+            }
+        }
 
         match render.surface.get_current_texture() {
             Ok(output) => {
@@ -311,6 +350,13 @@ impl WaylandApp {
                     pass.set_pipeline(&render.pipeline);
                     pass.set_bind_group(0, &render.bind_group, &[]);
                     pass.draw(0..6, 0..1);
+
+                    // Render text on top if chat is active
+                    if chat_active && !input_text.is_empty() {
+                        if let Err(e) = render.text_renderer.render(&mut pass) {
+                            tracing::warn!("Failed to render text: {:?}", e);
+                        }
+                    }
                 }
 
                 render.queue.submit(std::iter::once(encoder.finish()));
