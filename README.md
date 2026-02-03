@@ -114,13 +114,31 @@ Tested on:
 
 **Note:** Window attachment (Shift+click) currently requires KWin's D-Bus interface.
 
-## Extending Mascots
+## AI Integration
 
-Mascots is designed to be extended with custom AI providers and behaviors. See the provider trait in `src/lib.rs` for integration points.
+Mascots can watch your terminal and provide brief, contextual commentary using AI. It also supports direct chat via right-click menu.
 
-### Example Integrations
+### Supported Providers
 
-- Coming soon: OpenAI provider, custom graphics, behavior scripts
+| Provider | Environment Variable | Default Model |
+|----------|---------------------|---------------|
+| Claude (Anthropic) | `ANTHROPIC_API_KEY` | claude-sonnet-4 |
+| OpenRouter | `OPENROUTER_API_KEY` | anthropic/claude-sonnet-4 |
+
+### Configuration
+
+```toml
+[ai]
+enabled = true
+provider = "claude"  # or "openrouter"
+model = ""           # empty = use default
+```
+
+### Features
+
+- **Terminal commentary** - Watches tmux sessions for errors, test results, build status
+- **Direct chat** - Right-click mascot to open chat input
+- **Mood-aware** - Commentary reflects detected activity (errors, success, etc.)
 
 ## Building
 
